@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Toucan Socket Control</title>
+	<style>
+		:root {
+			color-scheme: light dark;
+			font-family: Arial, Helvetica, sans-serif;
+		}
+
+		body {
+			min-height: 100vh;
+			margin: 0;
+			display: grid;
+			place-items: center;
+			background: #111827;
+			color: #f8fafc;
+		}
+
+		main {
+			width: min(420px, calc(100vw - 32px));
+			display: grid;
+			gap: 16px;
+		}
+
+		button {
+			min-height: 64px;
+			border: 0;
+			border-radius: 8px;
+			background: #22c55e;
+			color: #052e16;
+			font-size: 20px;
+			font-weight: 700;
+			cursor: pointer;
+		}
+
+		button:disabled {
+			background: #64748b;
+			color: #e2e8f0;
+			cursor: wait;
+		}
+
+		#status {
+			min-height: 24px;
+			color: #cbd5e1;
+			font-size: 14px;
+			text-align: center;
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<button id="helloButton" type="button" disabled>Hello Unreal</button>
+		<button id="eventButton" type="button" disabled>Trigger Example Event</button>
+		<div id="status">Connecting...</div>
+	</main>
+
+	<script>
+		const statusEl = document.getElementById("status");
+		const helloButton = document.getElementById("helloButton");
+		const eventButton = document.getElementById("eventButton");
+		const params = new URLSearchParams(window.location.search);
+		const wsPort = params.get("wsPort") || "8081";
+		let socket = null;
+
+		function setStatus(message, canSend) {
+			statusEl.textContent = message;
+			helloButton.disabled = !canSend;
+			eventButton.disabled = !canSend;
+		}
+
+		function sendSocketCommand(payload, sentMessage) {
+			if (!socket || socket.readyState !== WebSocket.OPEN) {
+				setStatus("Socket is not connected.", false);
+				return;
+			}
+
+			socket.send(JSON.stringify(payload));
+			setStatus(sentMessage, true);
+		}
+
+		function connect() {
+			const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+			socket = new WebSocket(`${protocol}//${window.location.hostname}:${wsPort}/`);
+
+			socket.addEventListener("open", () => {
+				setStatus(`Connected to ${socket.url}`, true);
+			});
+
+			socket.addEventListener("close", () => {
+				setStatus("Disconnected. Reconnecting...", false);
+				window.setTimeout(connect, 1000);
+			});
+
+			socket.addEventListener("error", () => {
+				setStatus("Socket error. Check Unreal is listening.", false);
+			});
+		}
+
+		helloButton.addEventListener("click", () => {
+			sendSocketCommand({
+				command: "log",
+				message: "hello from socket"
+			}, "Sent: hello from socket");
+		});
+
+		eventButton.addEventListener("click", () => {
+			sendSocketCommand({
+				command: "triggerExampleEvent",
+				message: "triggerExampleEvent"
+			}, "Sent: triggerExampleEvent");
+		});
+
+		connect();
+	</script>
+</body>
+</html>

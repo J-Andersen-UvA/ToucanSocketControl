@@ -1,0 +1,19 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "1.0.0",
+	"FriendlyName": "Toucan Socket Control",
+	"Description": "Runtime local HTTP and WebSocket control server for LAN tablet interfaces.",
+	"Category": "Toucan",
+	"CreatedBy": "Toucan",
+	"CanContainContent": false,
+	"IsBetaVersion": false,
+	"Installed": false,
+	"Modules": [
+		{
+			"Name": "ToucanSocketControl",
+			"Type": "Runtime",
+			"LoadingPhase": "PreDefault"
+		}
+	]
+}
