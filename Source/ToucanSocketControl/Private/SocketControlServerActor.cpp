@@ -38,7 +38,6 @@ void ASocketControlServerActor::EndPlay(const EEndPlayReason::Type EndPlayReason
 		SocketControlSubsystem->OnBoundToAddress.RemoveDynamic(this, &ASocketControlServerActor::HandleBoundToAddress);
 	}
 
-	ShutdownSocketControlServer();
 	Super::EndPlay(EndPlayReason);
 }
 
