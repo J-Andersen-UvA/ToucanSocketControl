@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Setup</title>
+	<style>
+		:root {
+			color-scheme: light;
+			font-family: Arial, Helvetica, sans-serif;
+			background: #f5f7fa;
+			color: #172033;
+		}
+
+		body {
+			min-height: 100vh;
+			margin: 0;
+			display: grid;
+			place-items: center;
+			background: #f5f7fa;
+		}
+
+		main {
+			width: min(440px, calc(100vw - 32px));
+			display: grid;
+			gap: 20px;
+		}
+
+		h1 {
+			margin: 0;
+			font-size: 34px;
+			line-height: 1.1;
+		}
+
+		form {
+			display: grid;
+			gap: 14px;
+		}
+
+		label {
+			font-size: 15px;
+			font-weight: 700;
+		}
+
+		input {
+			min-height: 54px;
+			box-sizing: border-box;
+			border: 2px solid #94a3b8;
+			border-radius: 8px;
+			padding: 0 14px;
+			font-size: 24px;
+			background: #ffffff;
+			color: #111827;
+		}
+
+		button {
+			min-height: 64px;
+			border: 0;
+			border-radius: 8px;
+			background: #2563eb;
+			color: #ffffff;
+			font-size: 24px;
+			font-weight: 700;
+			cursor: pointer;
+		}
+
+		.status {
+			margin: 0;
+			padding: 12px 14px;
+			border-radius: 8px;
+			background: #e0f2fe;
+			color: #075985;
+			font-weight: 700;
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<h1>Setup</h1>
+		<p class="status">Enter setup details before starting.</p>
+		<form method="post" action="/setup">
+			<label for="participant_id">Participant number</label>
+			<input id="participant_id" name="participant_id" autocomplete="off" inputmode="numeric" required autofocus>
+
+			<label for="experiment_id">Experiment ID</label>
+			<input id="experiment_id" name="experiment_id" autocomplete="off">
+
+			<button type="submit">Start</button>
+		</form>
+	</main>
+</body>
+</html>

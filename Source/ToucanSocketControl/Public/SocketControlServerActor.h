@@ -5,6 +5,30 @@
 #include "SocketControlSubsystem.h"
 #include "SocketControlServerActor.generated.h"
 
+USTRUCT(BlueprintType)
+struct FSocketControlHtmlRouteBinding
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Socket Control")
+	FString Route = TEXT("/");
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Socket Control")
+	FString HtmlFilePath = TEXT("html/main.html");
+};
+
+USTRUCT(BlueprintType)
+struct FSocketControlFormPostRouteBinding
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Socket Control")
+	FString Route = TEXT("/setup");
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Socket Control")
+	FString RedirectRoute = TEXT("/");
+};
+
 UCLASS(Blueprintable)
 class TOUCANSOCKETCONTROL_API ASocketControlServerActor : public AActor
 {
@@ -26,13 +50,10 @@ public:
 	bool bAutoStart = true;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Socket Control")
-	bool bBindExampleHtmlToRoot = true;
+	TArray<FSocketControlHtmlRouteBinding> HtmlRoutes;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Socket Control", meta = (EditCondition = "!bBindExampleHtmlToRoot"))
-	FString Route = TEXT("/");
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Socket Control", meta = (EditCondition = "!bBindExampleHtmlToRoot"))
-	FString HtmlFilePath = TEXT("html/main.html");
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Socket Control")
+	TArray<FSocketControlFormPostRouteBinding> FormPostRoutes;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Socket Control")
 	int32 HttpPort = 8080;
@@ -41,11 +62,30 @@ public:
 	int32 WebSocketPort = 8081;
 
 	UPROPERTY(BlueprintAssignable, Category = "Socket Control")
+	FSocketControlCommandMessage OnCommandReceived;
+
+	UPROPERTY(BlueprintAssignable, Category = "Socket Control")
 	FSocketControlExampleEvent OnExampleEventTriggered;
+
+	UPROPERTY(BlueprintAssignable, Category = "Socket Control")
+	FSocketControlFormSubmitted OnFormSubmitted;
+
+	UPROPERTY(BlueprintAssignable, Category = "Socket Control")
+	FSocketControlBoundToAddress OnBoundToAddress;
 
 private:
 	USocketControlSubsystem* GetSocketControlSubsystem() const;
 
 	UFUNCTION()
+	void HandleCommandReceived(const FString& DeviceId, const FString& Command, const FString& JsonPayload);
+
+	UFUNCTION()
 	void HandleExampleEventTriggered(const FString& DeviceId, const FString& JsonPayload);
+
+	UFUNCTION()
+	void HandleFormSubmitted(const FString& FormRoute, const FString& JsonPayload);
+
+	UFUNCTION()
+	void HandleBoundToAddress(const FString& Url);
+
 };

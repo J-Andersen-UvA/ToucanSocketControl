@@ -17,6 +17,7 @@
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
 #include "SocketSubsystem.h"
 #include "Sockets.h"
 
@@ -452,6 +453,30 @@ bool USocketControlSubsystem::BindExampleHtmlToRoot()
 	return BindHtmlToLocalAddress(TEXT("/"), TEXT("html/main.html"));
 }
 
+bool USocketControlSubsystem::BindFormPostRoute(const FString& Route, const FString& RedirectRoute)
+{
+	const FString NormalizedRoute = NormalizeRoute(Route);
+	if (NormalizedRoute.IsEmpty() || NormalizedRoute == TEXT("/"))
+	{
+		UE_LOG(LogToucanSocketControl, Error, TEXT("Invalid form POST route '%s'."), *Route);
+		return false;
+	}
+
+	const FString NormalizedRedirectRoute = RedirectRoute.TrimStartAndEnd().IsEmpty()
+		? FString()
+		: NormalizeRoute(RedirectRoute);
+
+	{
+		FScopeLock Lock(&StateCriticalSection);
+		FormPostRouteBindings.Add(NormalizedRoute, NormalizedRedirectRoute);
+	}
+
+	UE_LOG(LogToucanSocketControl, Log, TEXT("Bound form POST route '%s' with redirect '%s'."),
+		*NormalizedRoute,
+		NormalizedRedirectRoute.IsEmpty() ? TEXT("<none>") : *NormalizedRedirectRoute);
+	return bHttpRunning ? RebuildHttpRoutes() : true;
+}
+
 bool USocketControlSubsystem::StartHttp(int32 Port)
 {
 	if (Port <= 0 || Port > 65535)
@@ -476,7 +501,9 @@ bool USocketControlSubsystem::StartHttp(int32 Port)
 
 	FHttpServerModule::Get().StartAllListeners();
 	bHttpRunning = true;
-	UE_LOG(LogToucanSocketControl, Log, TEXT("HTTP server listening at %s."), *GetLocalHttpUrl());
+	const FString LocalHttpUrl = GetLocalHttpUrl();
+	UE_LOG(LogToucanSocketControl, Log, TEXT("HTTP server listening at %s."), *LocalHttpUrl);
+	OnBoundToAddress.Broadcast(LocalHttpUrl);
 	return true;
 }
 
@@ -611,15 +638,22 @@ bool USocketControlSubsystem::RebuildHttpRoutes()
 	HttpPreprocessorHandles.Reset();
 
 	TMap<FString, FString> BindingsCopy;
+	TMap<FString, FString> FormPostBindingsCopy;
 	{
 		FScopeLock Lock(&StateCriticalSection);
 		BindingsCopy = HtmlRouteBindings;
+		FormPostBindingsCopy = FormPostRouteBindings;
 	}
 
 	bool bAllBound = true;
 	for (const TPair<FString, FString>& Binding : BindingsCopy)
 	{
 		bAllBound &= BindHttpRoute(Binding.Key, Binding.Value);
+	}
+
+	for (const TPair<FString, FString>& Binding : FormPostBindingsCopy)
+	{
+		bAllBound &= BindFormPostHttpRoute(Binding.Key, Binding.Value);
 	}
 
 	return bAllBound;
@@ -688,6 +722,181 @@ bool USocketControlSubsystem::BindHttpRoute(const FString& Route, const FString&
 
 	HttpRouteHandles.Add(RouteHandle);
 	return true;
+}
+
+bool USocketControlSubsystem::BindFormPostHttpRoute(const FString& Route, const FString& RedirectRoute)
+{
+	if (!HttpRouter.IsValid())
+	{
+		return false;
+	}
+
+	const FHttpPath HttpPath(Route);
+	if (!HttpPath.IsValidPath() || Route == TEXT("/"))
+	{
+		UE_LOG(LogToucanSocketControl, Error, TEXT("Invalid form POST route '%s'."), *Route);
+		return false;
+	}
+
+	const FHttpRouteHandle RouteHandle = HttpRouter->BindRoute(
+		HttpPath,
+		EHttpServerRequestVerbs::VERB_POST,
+		FHttpRequestHandler::CreateWeakLambda(this, [this, Route, RedirectRoute](const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete)
+		{
+			const FUTF8ToTCHAR BodyText(reinterpret_cast<const ANSICHAR*>(Request.Body.GetData()), Request.Body.Num());
+			const FString FormBody(BodyText.Length(), BodyText.Get());
+			const FString JsonPayload = FormBodyToJson(FormBody);
+
+			UE_LOG(LogToucanSocketControl, Log, TEXT("Form submitted to '%s': %s"), *Route, *JsonPayload);
+			OnFormSubmitted.Broadcast(Route, JsonPayload);
+			OnComplete(FHttpServerResponse::Create(BuildFormAcceptedPageHtml(Route, RedirectRoute), TEXT("text/html; charset=utf-8")));
+			return true;
+		}));
+
+	if (!RouteHandle.IsValid())
+	{
+		UE_LOG(LogToucanSocketControl, Error, TEXT("Failed to bind form POST route '%s'."), *Route);
+		return false;
+	}
+
+	HttpRouteHandles.Add(RouteHandle);
+	return true;
+}
+
+FString USocketControlSubsystem::BuildFormAcceptedPageHtml(const FString& Route, const FString& RedirectRoute) const
+{
+	const FString EscapedRedirectRoute = HtmlEscape(RedirectRoute);
+	const FString RedirectHeadHtml = RedirectRoute.IsEmpty()
+		? FString()
+		: FString::Printf(TEXT("<meta http-equiv=\"refresh\" content=\"0; url=%s\">"), *EscapedRedirectRoute);
+	const FString RedirectBodyHtml = RedirectRoute.IsEmpty()
+		? FString::Printf(TEXT("<p>The form was sent to %s.</p><form method=\"get\" action=\"/\"><button type=\"submit\">Back</button></form>"), *HtmlEscape(Route))
+		: FString::Printf(TEXT("<p>The form was sent to %s.</p><p>Opening %s...</p><form method=\"get\" action=\"%s\"><button type=\"submit\">Continue</button></form><script>window.location.replace('%s');</script>"),
+			*HtmlEscape(Route),
+			*EscapedRedirectRoute,
+			*EscapedRedirectRoute,
+			*EscapedRedirectRoute);
+
+	return FString::Printf(TEXT(R"HTML(<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Submitted</title>
+	%s
+	<style>
+		:root {
+			font-family: Arial, Helvetica, sans-serif;
+			background: #f5f7fa;
+			color: #172033;
+		}
+		body {
+			min-height: 100vh;
+			margin: 0;
+			display: grid;
+			place-items: center;
+			background: #f5f7fa;
+		}
+		main {
+			width: min(440px, calc(100vw - 32px));
+			display: grid;
+			gap: 18px;
+		}
+		h1 {
+			margin: 0;
+			font-size: 34px;
+			line-height: 1.1;
+		}
+		p {
+			margin: 0;
+			font-size: 18px;
+			line-height: 1.4;
+		}
+		button {
+			min-height: 64px;
+			border: 0;
+			border-radius: 8px;
+			background: #2563eb;
+			color: #ffffff;
+			font-size: 24px;
+			font-weight: 700;
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<h1>Submitted</h1>
+		%s
+	</main>
+</body>
+</html>)HTML"), *RedirectHeadHtml, *RedirectBodyHtml);
+}
+
+FString USocketControlSubsystem::HtmlEscape(const FString& Value) const
+{
+	FString Result = Value;
+	Result.ReplaceInline(TEXT("&"), TEXT("&amp;"));
+	Result.ReplaceInline(TEXT("<"), TEXT("&lt;"));
+	Result.ReplaceInline(TEXT(">"), TEXT("&gt;"));
+	Result.ReplaceInline(TEXT("\""), TEXT("&quot;"));
+	Result.ReplaceInline(TEXT("'"), TEXT("&#39;"));
+	return Result;
+}
+
+FString USocketControlSubsystem::UrlDecode(const FString& Value) const
+{
+	FString Result;
+	for (int32 Index = 0; Index < Value.Len(); ++Index)
+	{
+		const TCHAR Character = Value[Index];
+		if (Character == TEXT('+'))
+		{
+			Result.AppendChar(TEXT(' '));
+		}
+		else if (Character == TEXT('%') && Index + 2 < Value.Len())
+		{
+			const FString Hex = Value.Mid(Index + 1, 2);
+			TCHAR* EndPointer = nullptr;
+			const int32 Decoded = FCString::Strtoi(*Hex, &EndPointer, 16);
+			if (EndPointer && *EndPointer == TEXT('\0'))
+			{
+				Result.AppendChar(static_cast<TCHAR>(Decoded));
+				Index += 2;
+			}
+			else
+			{
+				Result.AppendChar(Character);
+			}
+		}
+		else
+		{
+			Result.AppendChar(Character);
+		}
+	}
+	return Result;
+}
+
+FString USocketControlSubsystem::FormBodyToJson(const FString& FormBody) const
+{
+	TSharedRef<FJsonObject> JsonObject = MakeShared<FJsonObject>();
+
+	TArray<FString> Pairs;
+	FormBody.ParseIntoArray(Pairs, TEXT("&"), true);
+
+	for (const FString& Pair : Pairs)
+	{
+		FString Key;
+		FString Value;
+		if (Pair.Split(TEXT("="), &Key, &Value))
+		{
+			JsonObject->SetStringField(UrlDecode(Key), UrlDecode(Value));
+		}
+	}
+
+	FString JsonPayload;
+	const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&JsonPayload);
+	FJsonSerializer::Serialize(JsonObject, Writer);
+	return JsonPayload;
 }
 
 FString USocketControlSubsystem::NormalizeRoute(const FString& Route) const
@@ -843,6 +1052,11 @@ void USocketControlSubsystem::HandleClientJsonMessage(const FString& DeviceId, c
 	}
 
 	UE_LOG(LogToucanSocketControl, Log, TEXT("Socket control message from %s: %s"), *DeviceId, *LogMessage);
+	if (!Command.IsEmpty())
+	{
+		OnCommandReceived.Broadcast(DeviceId, Command, JsonPayload);
+	}
+
 	if (Command == TEXT("triggerExampleEvent"))
 	{
 		UE_LOG(LogToucanSocketControl, Log, TEXT("Triggering example event from %s."), *DeviceId);
@@ -850,4 +1064,29 @@ void USocketControlSubsystem::HandleClientJsonMessage(const FString& DeviceId, c
 	}
 
 	OnJsonMessageReceived.Broadcast(DeviceId, JsonPayload);
+}
+
+bool USocketControlSubsystem::GetJsonStringField(const FString& JsonPayload, const FString& FieldName, FString& Value)
+{
+	Value.Empty();
+
+	TSharedPtr<FJsonObject> JsonObject;
+	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonPayload);
+
+	if (!FJsonSerializer::Deserialize(Reader, JsonObject) || !JsonObject.IsValid())
+	{
+		return false;
+	}
+
+	return JsonObject->TryGetStringField(FieldName, Value);
+}
+
+bool USocketControlSubsystem::GetCommand(const FString& JsonPayload, FString& Command)
+{
+	return GetJsonStringField(JsonPayload, TEXT("command"), Command);
+}
+
+bool USocketControlSubsystem::GetValue(const FString& JsonPayload, FString& Value)
+{
+	return GetJsonStringField(JsonPayload, TEXT("value"), Value);
 }
